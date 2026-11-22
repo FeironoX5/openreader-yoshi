@@ -4,12 +4,21 @@
 # Part of the "Amazon-Free Boot" system
 
 LAUNCHER_DIR="/mnt/us/extensions/openReader"
-LOG_FILE="/var/tmp/openreader-boot.log"
+LOG_FILE="/mnt/us/.openreader/debug.log"
 
 # Logging function
 log_msg() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" >> "$LOG_FILE"
 }
+
+# Diagnostic signal traps for K5 persistent boot.
+# Log and ignore common asynchronous signals during bootstrap.
+trap 'log_msg "SIGNAL: HUP received and ignored"' HUP
+trap 'log_msg "SIGNAL: INT received and ignored"' INT
+trap 'log_msg "SIGNAL: QUIT received and ignored"' QUIT
+trap 'log_msg "SIGNAL: TERM received and ignored"' TERM
+
+
 
 log_msg "=== OpenReader Boot Replacement Starting ==="
 
@@ -23,21 +32,30 @@ if [ -f /mnt/us/BOOT_KINDLEOS ]; then
     exit 0
 fi
 
-# Check for one-time KindleOS boot request (from settings menu)
-if [ -f /var/tmp/boot-kindleos-once ]; then
+# Persistent recovery state.
+# /var/tmp is volatile on the Kindle, so anything that must survive
+# a reboot belongs on /mnt/us.
+STATE_DIR="/mnt/us/.openreader"
+mkdir -p "$STATE_DIR"
+
+BOOT_ONCE_FILE="$STATE_DIR/boot-kindleos-once"
+BOOT_COUNT_FILE="$STATE_DIR/boot-count"
+BOOT_FAILED_FILE="$STATE_DIR/boot-failed"
+
+# Check for one-time KindleOS boot request.
+# Consume it once, then allow stock KindleOS to boot normally.
+if [ -f "$BOOT_ONCE_FILE" ]; then
     log_msg "One-time KindleOS boot requested from settings"
-    rm /var/tmp/boot-kindleos-once
+    rm -f "$BOOT_ONCE_FILE"
     log_msg "Allowing framework to start normally"
     exit 0
 fi
 
-# Boot failure tracking (prevents boot loops)
-BOOT_COUNT_FILE="/var/tmp/openreader-boot-count"
-BOOT_FAILED_FILE="/var/tmp/openreader-boot-failed"
-
+# A repeated-failure condition is deliberately latched.
+# OpenReader remains bypassed until boot-failed is manually removed.
 if [ -f "$BOOT_FAILED_FILE" ]; then
-    log_msg "Boot failure flag detected - skipping OpenReader"
-    rm "$BOOT_FAILED_FILE"
+    log_msg "Persistent boot failure flag detected - skipping OpenReader"
+    log_msg "Remove $BOOT_FAILED_FILE to re-enable OpenReader boot"
     exit 0
 fi
 
@@ -54,28 +72,50 @@ if [ "$BOOT_COUNT" -gt 3 ]; then
     exit 0
 fi
 
-# Reset counter after successful 60-second uptime
-(
-    sleep 60
-    echo "0" > "$BOOT_COUNT_FILE"
-    log_msg "Boot count reset after 60s uptime"
-) &
+# Reset counter once boot-critical initialization completes.
+# A reboot before that point leaves the incremented count in place.
 
 # System Initialization
+
+timed_stop() {
+    JOB="$1"
+    START_TS=$(date +%s)
+    log_msg "STOP BEGIN: $JOB"
+
+    stop "$JOB" >/dev/null 2>&1
+    RC=$?
+
+    END_TS=$(date +%s)
+    ELAPSED=$((END_TS - START_TS))
+    log_msg "STOP END: $JOB rc=$RC elapsed=${ELAPSED}s"
+
+    return 0
+}
 
 log_msg "Stopping framework from starting..."
 
 # Aggressively stop all framework-related services
-stop lab126_gui 2>/dev/null || true
-stop framework 2>/dev/null || true
-stop pillow 2>/dev/null || true
-stop blanket 2>/dev/null || true
-stop cmd 2>/dev/null || true
-stop phd 2>/dev/null || true
-stop pmond 2>/dev/null || true
-stop tmd 2>/dev/null || true
-stop webreader 2>/dev/null || true
-stop kfxreader 2>/dev/null || true
+# Kindle Upstart may send SIGTERM during lab126_gui teardown.
+# Ignore TERM while stopping Amazon GUI services, just as KOReader does.
+trap "" TERM
+log_msg "SIGTERM temporarily ignored during framework teardown"
+
+timed_stop lab126_gui
+timed_stop framework
+timed_stop pillow
+timed_stop blanket
+# timed_stop cmd  # retained for Wi-Fi routing/DNS
+timed_stop phd
+timed_stop pmond
+timed_stop tmd
+timed_stop webreader
+timed_stop kfxreader
+
+# Keep SIGTERM ignored for the lifetime of the OpenReader boot process.
+# On this K5, framework teardown can deliver TERM after the stop commands
+# themselves have already returned.
+log_msg "SIGTERM remains ignored for OpenReader boot process"
+
 
 # Kill any already-running framework processes immediately
 killall -STOP cvm 2>/dev/null || true
@@ -85,10 +125,12 @@ killall -STOP pillow 2>/dev/null || true
 
 log_msg "Framework services stopped"
 
-# Wait for system to settle
+log_msg "POSTSTOP: before settle sleep"
 sleep 1
+log_msg "POSTSTOP: after settle sleep"
 
 # Unlock input devices
+log_msg "POSTSTOP: beginning input initialization"
 if [ -e /proc/keypad ]; then
     echo unlock > /proc/keypad
     log_msg "Unlocked keypad"
@@ -100,7 +142,9 @@ if [ -e /proc/fiveway ]; then
 fi
 
 # Prevent screensaver
-lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
+log_msg "POSTSTOP: setting preventScreenSaver"
+lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null
+log_msg "POSTSTOP: preventScreenSaver returned"
 log_msg "Disabled screensaver"
 
 # Framework Keeper (Continuous Monitoring)
@@ -157,6 +201,11 @@ log_msg "Set OPENREADER_BOOT_MODE=1"
 # Initialize state file
 echo "RUNNING" > /var/tmp/openreader-state
 log_msg "Initialized state file"
+
+# Boot-critical initialization has succeeded.
+echo "0" > "$BOOT_COUNT_FILE"
+sync
+log_msg "Boot count reset: initialization completed successfully"
 
 # OpenReader Watchdog (Monitors and Auto-Restarts)
 
@@ -243,9 +292,9 @@ cd "$LAUNCHER_DIR" || exit 0
 
 # Launch OpenReader
 log_msg "Launching OpenReader (initial start)..."
+
 "$LAUNCHER_SCRIPT" &
 
-log_msg "OpenReader boot sequence complete"
 
 # Keep this script running so watchdog stays alive
 wait
