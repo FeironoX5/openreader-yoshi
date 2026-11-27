@@ -16,6 +16,28 @@ LOG="/mnt/us/.openreader/bootstrap.log"
 
 mkdir -p /mnt/us/.openreader
 
+TIMEKEEPER="/mnt/us/extensions/openReader/bin/timekeeper.sh"
+
+# Recover the last known-good wall clock before OpenReader renders.
+if [ -x "$TIMEKEEPER" ]; then
+    "$TIMEKEEPER" restore
+
+    # Run periodic checkpoints in a separate session so the daemon
+    # survives after this Upstart bootstrap exits.
+    /usr/bin/setsid "$TIMEKEEPER" daemon </dev/null >>"$LOG" 2>&1 &
+fi
+
+
+# One-shot USBNetwork rescue diagnostic.
+if [ -f /mnt/us/USBNet-rescue.run ] && [ -f /mnt/us/USBNet-rescue.sh ]; then
+    /bin/sh /mnt/us/USBNet-rescue.sh
+fi
+
+# One-shot direct USBNetwork enable.
+if [ -f /mnt/us/USBNet-enable.run ] && [ -f /mnt/us/USBNet-enable.sh ]; then
+    /bin/sh /mnt/us/USBNet-enable.sh
+fi
+
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] bootstrap starting" >> "$LOG"
 
 # Let the K5 Amazon GUI/framework stack reach a stable running state.
