@@ -256,6 +256,14 @@ FBINK_PATH="/mnt/us/koreader/fbink"
                     
                     cd "$LAUNCHER_DIR" 2>/dev/null || continue
                     echo "RUNNING" > /var/tmp/openreader-state
+# K5 can occasionally reach OpenReader startup while the EPDC
+# pause state is still changing. Guard the first 10 seconds
+# without delaying the initial OpenReader paint.
+EPDC_RESUME="$LAUNCHER_DIR/bin/epdc-resume.sh"
+if [ -x "$EPDC_RESUME" ]; then
+    "$EPDC_RESUME" 10 >> "$LOG_FILE" 2>&1 &
+fi
+
                     OPENREADER_BOOT_MODE=1 "$LAUNCHER_SCRIPT" &
                     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Watchdog: OpenReader restarted" >> "$LOG_FILE"
                     ;;
@@ -273,6 +281,14 @@ FBINK_PATH="/mnt/us/koreader/fbink"
                     
                     cd "$LAUNCHER_DIR" 2>/dev/null || continue
                     echo "RUNNING" > /var/tmp/openreader-state
+# K5 can occasionally reach OpenReader startup while the EPDC
+# pause state is still changing. Guard the first 10 seconds
+# without delaying the initial OpenReader paint.
+EPDC_RESUME="$LAUNCHER_DIR/bin/epdc-resume.sh"
+if [ -x "$EPDC_RESUME" ]; then
+    "$EPDC_RESUME" 10 >> "$LOG_FILE" 2>&1 &
+fi
+
                     OPENREADER_BOOT_MODE=1 "$LAUNCHER_SCRIPT" &
                     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Watchdog: OpenReader restarted" >> "$LOG_FILE"
                     ;;
@@ -292,6 +308,14 @@ cd "$LAUNCHER_DIR" || exit 0
 
 # Launch OpenReader
 log_msg "Launching OpenReader (initial start)..."
+
+# K5 can occasionally reach OpenReader startup while the EPDC
+# pause state is still changing. Guard the first 10 seconds
+# without delaying the initial OpenReader paint.
+EPDC_RESUME="$LAUNCHER_DIR/bin/epdc-resume.sh"
+if [ -x "$EPDC_RESUME" ]; then
+    "$EPDC_RESUME" 10 >> "$LOG_FILE" 2>&1 &
+fi
 
 "$LAUNCHER_SCRIPT" &
 
