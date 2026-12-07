@@ -256,14 +256,6 @@ FBINK_PATH="/mnt/us/koreader/fbink"
                     
                     cd "$LAUNCHER_DIR" 2>/dev/null || continue
                     echo "RUNNING" > /var/tmp/openreader-state
-# K5 can occasionally reach OpenReader startup while the EPDC
-# pause state is still changing. Guard the first 10 seconds
-# without delaying the initial OpenReader paint.
-EPDC_RESUME="$LAUNCHER_DIR/bin/epdc-resume.sh"
-if [ -x "$EPDC_RESUME" ]; then
-    "$EPDC_RESUME" 10 >> "$LOG_FILE" 2>&1 &
-fi
-
                     OPENREADER_BOOT_MODE=1 "$LAUNCHER_SCRIPT" &
                     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Watchdog: OpenReader restarted" >> "$LOG_FILE"
                     ;;
@@ -281,14 +273,6 @@ fi
                     
                     cd "$LAUNCHER_DIR" 2>/dev/null || continue
                     echo "RUNNING" > /var/tmp/openreader-state
-# K5 can occasionally reach OpenReader startup while the EPDC
-# pause state is still changing. Guard the first 10 seconds
-# without delaying the initial OpenReader paint.
-EPDC_RESUME="$LAUNCHER_DIR/bin/epdc-resume.sh"
-if [ -x "$EPDC_RESUME" ]; then
-    "$EPDC_RESUME" 10 >> "$LOG_FILE" 2>&1 &
-fi
-
                     OPENREADER_BOOT_MODE=1 "$LAUNCHER_SCRIPT" &
                     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Watchdog: OpenReader restarted" >> "$LOG_FILE"
                     ;;
@@ -319,6 +303,31 @@ fi
 
 "$LAUNCHER_SCRIPT" &
 
+# Re-establish NiLuJe custom screensaver mount.
+LINKSS="/mnt/us/linkss/bin/linkss"
+
+if [ -x "$LINKSS" ]; then
+    if ! grep -q "^fsp /usr/share/blanket/screensaver" /proc/mounts; then
+        "$LINKSS"
+        log_msg "Custom screensaver mount initialized"
+    else
+        log_msg "Custom screensaver mount already active"
+    fi
+else
+    log_msg "WARNING: linkss not found or not executable"
+fi
+
+# Start lightweight OpenReader wake watcher.
+WAKE_WATCHER="/mnt/us/extensions/openReader/bin/wake-watcher.sh"
+
+if [ -x "$WAKE_WATCHER" ]; then
+    /usr/bin/setsid "$WAKE_WATCHER" </dev/null >/dev/null 2>&1 &
+    log_msg "Wake watcher started (PID: $!)"
+else
+    log_msg "WARNING: wake watcher not found or not executable"
+fi
+
+log_msg "OpenReader boot sequence complete"
 
 # Keep this script running so watchdog stays alive
 wait
